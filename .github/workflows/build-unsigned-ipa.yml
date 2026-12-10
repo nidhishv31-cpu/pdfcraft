@@ -44,7 +44,7 @@ jobs:
           bundle="$RUNNER_TEMP/ipa-check/Payload/PdfCraft.app"
           ditto -x -k "$ipa" "$RUNNER_TEMP/ipa-check"
           test -x "$bundle/PdfCraft"
-          xcrun lipo -verify_arch arm64 "$bundle/PdfCraft"
+          xcrun lipo "$bundle/PdfCraft" -verify_arch arm64
           xcrun vtool -show-build "$bundle/PdfCraft" | grep -E '^[[:space:]]*platform IOS$'
           test -s "$bundle/models/ATTRIBUTION.txt"
           test ! -e "$bundle/embedded.mobileprovision"
