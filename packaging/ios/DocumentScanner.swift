@@ -29,7 +29,7 @@ struct DocumentScanner: UIViewControllerRepresentable {
     }
 
     @MainActor
-    final class Coordinator: NSObject, VNDocumentCameraViewControllerDelegate {
+    final class Coordinator: NSObject, @preconcurrency VNDocumentCameraViewControllerDelegate {
         var completion: ((Result<VNDocumentCameraScan?, Error>) -> Void)?
 
         init(completion: @escaping (Result<VNDocumentCameraScan?, Error>) -> Void) {
@@ -167,10 +167,17 @@ private func savePDF(_ scan: VNDocumentCameraScan) throws -> URL {
             // Keep the scanned aspect ratio with a PDF page size suitable for printing and OCR.
             let scale = 792 / longestSide
             let bounds = CGRect(x: 0, y: 0, width: image.size.width * scale, height: image.size.height * scale)
-            guard let page = PDFPage(
-                image: image,
-                options: [.mediaBox: NSValue(cgRect: bounds), .compressionQuality: 0.9]
-            ) else {
+            let page: PDFPage?
+            if #available(iOS 16, *) {
+                page = PDFPage(image: image, options: [.mediaBox: NSValue(cgRect: bounds), .compressionQuality: 0.9])
+            } else {
+                let data = UIGraphicsPDFRenderer(bounds: bounds).pdfData { renderer in
+                    renderer.beginPage()
+                    image.draw(in: bounds)
+                }
+                page = PDFDocument(data: data)?.page(at: 0)
+            }
+            guard let page else {
                 throw CocoaError(.fileWriteUnknown)
             }
             document.insert(page, at: index)
