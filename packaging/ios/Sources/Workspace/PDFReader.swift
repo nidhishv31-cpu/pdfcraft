@@ -126,7 +126,7 @@ struct PDFReader: UIViewRepresentable {
     }
 
     @MainActor
-    final class Coordinator: NSObject, @preconcurrency UIGestureRecognizerDelegate, @preconcurrency PDFDocumentDelegate {
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate, @preconcurrency PDFDocumentDelegate {
         let reader: ReaderState
         var tap: () -> Void
 

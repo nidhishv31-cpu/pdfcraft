@@ -128,7 +128,7 @@ private struct PencilCanvas: UIViewRepresentable {
     }
 
     @MainActor
-    final class Coordinator: NSObject, @preconcurrency PKCanvasViewDelegate {
+    final class Coordinator: NSObject, PKCanvasViewDelegate {
         let draft: PencilDraft
         init(_ draft: PencilDraft) { self.draft = draft }
         func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) { draft.update() }

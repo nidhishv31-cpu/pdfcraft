@@ -83,7 +83,14 @@ enum PDFEngine {
             }
         }
 
-        var options: [PDFDocumentWriteOption: Any] {
+        var available: Bool {
+            if #available(iOS 16.4, *) { return true }
+            return self == .high
+        }
+
+        func writeOptions() throws -> [PDFDocumentWriteOption: Any] {
+            if self == .high { return [:] }
+            guard #available(iOS 16.4, *) else { throw PDFIssue.compressionUnavailable }
             switch self {
             case .low: return [.saveImagesAsJPEGOption: true, .optimizeImagesForScreenOption: true]
             case .medium: return [.saveImagesAsJPEGOption: true]

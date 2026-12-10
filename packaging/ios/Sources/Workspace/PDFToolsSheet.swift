@@ -11,7 +11,7 @@ struct PDFToolsSheet: View {
     @State private var confirmation = ""
     @State private var watermark = ""
     @State private var preview: UIImage?
-    @State private var quality = PDFEngine.Compression.medium
+    @State private var quality: PDFEngine.Compression = PDFEngine.Compression.medium.available ? .medium : .high
     @State private var busy = false
     @State private var error: String?
     @State private var toast: ToastMessage?
@@ -143,7 +143,7 @@ struct PDFToolsSheet: View {
 
     private var compressionForm: some View {
         Form {
-            Section("Image Quality") {
+            Section {
                 ForEach(PDFEngine.Compression.allCases) { choice in
                     Button {
                         quality = choice
@@ -170,7 +170,13 @@ struct PDFToolsSheet: View {
                     .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
                     .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
-                    .disabled(busy)
+                    .disabled(busy || !choice.available)
+                }
+            } header: {
+                Text("Image Quality")
+            } footer: {
+                if !PDFEngine.Compression.medium.available {
+                    Text(PDFIssue.compressionUnavailable.localizedDescription)
                 }
             }
             Section {
@@ -201,7 +207,7 @@ struct PDFToolsSheet: View {
                     let pdf = try PDFEngine.open(url)
                     guard !pdf.isEncrypted else { throw PDFIssue.unlockFirst }
                     let original = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
-                    let data = try PDFEngine.serialized(pdf, options: quality.options)
+                    let data = try PDFEngine.serialized(pdf, options: quality.writeOptions())
                     let smaller = data.count < original
                     if smaller {
                         _ = try PDFLibrary.add(data, name: url.deletingPathExtension().lastPathComponent + " compressed")

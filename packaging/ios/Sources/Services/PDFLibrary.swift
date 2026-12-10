@@ -17,6 +17,7 @@ struct LibraryFile: Identifiable, Hashable {
 enum PDFIssue: LocalizedError {
     case unreadable, invalidName, nameTaken, badPassword, unlockFirst, ownerRequired
     case documentChanged, writeFailed, missingPage, noPages, cameraUnavailable, cameraDenied
+    case compressionUnavailable
 
     var errorDescription: String? {
         switch self {
@@ -32,6 +33,7 @@ enum PDFIssue: LocalizedError {
         case .noPages: return "Keep at least one page in the PDF."
         case .cameraUnavailable: return "Document scanning is unavailable on this device. You can import a PDF from Files."
         case .cameraDenied: return "Allow camera access for PdfCraft in Settings to scan documents."
+        case .compressionUnavailable: return "Image compression requires iOS 16.4 or later."
         }
     }
 }
