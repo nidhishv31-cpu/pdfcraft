@@ -77,11 +77,13 @@ if [ "$SKIP_BUILD" = 0 ]; then
   rustup target add "$TARGET" >/dev/null
   SDK_PATH="$(xcrun --sdk "$SDK" --show-sdk-path)"
   SWIFT_PATH="$(dirname "$(xcrun --sdk "$SDK" --find swiftc)")/../lib/swift/$SDK"
+  SWIFT_TARGET="arm64-apple-ios$MIN_IOS"
+  if [ "$SDK" = iphonesimulator ]; then SWIFT_TARGET="$SWIFT_TARGET-simulator"; fi
+  CLANG_RUNTIME="$(xcrun --sdk "$SDK" clang --target="$SWIFT_TARGET" -print-libgcc-file-name)"
+  [ -f "$CLANG_RUNTIME" ] || { echo "error: no Clang runtime at $CLANG_RUNTIME" >&2; exit 1; }
   SCANNER="${PDFCRAFT_SCANNER_LIBRARY:-$CARGO_TARGET_DIR/ios-scanner/$SDK/libPdfCraftScanner.a}"
   if [ -z "${PDFCRAFT_SCANNER_LIBRARY:-}" ]; then
     mkdir -p "$(dirname "$SCANNER")"
-    SWIFT_TARGET="arm64-apple-ios$MIN_IOS"
-    if [ "$SDK" = iphonesimulator ]; then SWIFT_TARGET="$SWIFT_TARGET-simulator"; fi
     xcrun --sdk "$SDK" swiftc -O -sdk "$SDK_PATH" -target "$SWIFT_TARGET" \
       -emit-library -static -module-name PdfCraftScanner "$HERE/DocumentScanner.swift" -o "$SCANNER"
   fi
@@ -89,8 +91,9 @@ if [ "$SKIP_BUILD" = 0 ]; then
   (
     cd "$ROOT"
     # This only applies to target crates. Host build scripts and the model downloader do not link Swift.
+    # Rust passes -nodefaultlibs. Add the Clang runtime for Swift's #available checks.
     flags=(-L "native=$(dirname "$SCANNER")" -L "native=$SWIFT_PATH" -L "native=$SDK_PATH/usr/lib/swift"
-      -C "link-arg=-Wl,-rpath,/usr/lib/swift")
+      -C "link-arg=$CLANG_RUNTIME" -C "link-arg=-Wl,-rpath,/usr/lib/swift")
     if [ "$UNSIGNED" = 1 ]; then flags+=(-C "link-arg=-Wl,-no_adhoc_codesign"); fi
     printf -v CARGO_ENCODED_RUSTFLAGS '%s\x1f' "${flags[@]}"
     export CARGO_ENCODED_RUSTFLAGS="${CARGO_ENCODED_RUSTFLAGS%$'\x1f'}"
