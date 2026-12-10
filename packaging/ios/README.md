@@ -27,8 +27,7 @@ use the same signing identity or guest container as the previous installation.
   and merging. OCR recognizes text on the current page or the whole document
   and exports plain text.
 - Tools manage passwords, add watermarks, create compressed copies, and export
-  pages as images. Remove password protection before making persistent edits to
-  an encrypted PDF.
+  pages as images. Create an unlocked copy before editing an encrypted PDF.
 
 The earlier Rust-based IPA provides additional desktop workflows, including
 redaction, standards conversion, and digital signatures. Those workflows are

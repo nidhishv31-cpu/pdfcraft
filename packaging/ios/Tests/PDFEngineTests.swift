@@ -28,7 +28,7 @@ final class PDFEngineTests: XCTestCase {
     }
 
     @MainActor
-    func testPasswordRoundTripOnSameFile() throws {
+    func testPasswordRoundTripPreservesProtectedOriginal() throws {
         let (source, folder) = try sample()
         defer { try? FileManager.default.removeItem(at: folder) }
         let session = try PDFSession(url: source)
@@ -38,10 +38,14 @@ final class PDFEngineTests: XCTestCase {
         try session.unlock("synthetic password")
         XCTAssertEqual(session.document.pageCount, 2)
         XCTAssertThrowsError(try session.edit { $0.removePage(at: 0) })
-        try session.removePassword("synthetic password")
-        let reopened = try PDFEngine.open(source)
+        XCTAssertThrowsError(try session.saveUnlockedCopy("incorrect"))
+        let unprotected = try session.saveUnlockedCopy("synthetic password")
+        defer { try? PDFLibrary.delete(unprotected) }
+        let reopened = try PDFEngine.open(unprotected)
         XCTAssertFalse(reopened.isEncrypted)
         XCTAssertEqual(reopened.pageCount, 2)
+        XCTAssertEqual(reopened.page(at: 0)?.string?.trimmingCharacters(in: .whitespacesAndNewlines), "First")
+        XCTAssertTrue(try PDFEngine.open(source).isLocked)
     }
 
     @MainActor

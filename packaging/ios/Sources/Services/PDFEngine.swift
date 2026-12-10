@@ -214,15 +214,18 @@ final class PDFSession: ObservableObject {
         try replace(with: data)
     }
 
-    func removePassword(_ password: String) throws {
+    func saveUnlockedCopy(_ password: String) throws -> URL {
         try checkVersion()
         let candidate = try PDFEngine.open(url)
         guard candidate.unlock(withPassword: password), candidate.permissionsStatus == .owner else {
             throw PDFIssue.ownerRequired
         }
-        let data = try PDFEngine.serialized(candidate)
+        // PDFKit retains the encryption dictionary when reserializing the same document.
+        let copy = try PDFEngine.extract(candidate, indices: Array(0..<candidate.pageCount))
+        copy.documentAttributes = candidate.documentAttributes
+        let data = try PDFEngine.serialized(copy)
         guard let unprotected = PDFDocument(data: data), !unprotected.isEncrypted else { throw PDFIssue.writeFailed }
-        try replace(with: data)
+        return try PDFLibrary.add(data, name: url.deletingPathExtension().lastPathComponent + " unlocked")
     }
 
     private func checkVersion() throws {

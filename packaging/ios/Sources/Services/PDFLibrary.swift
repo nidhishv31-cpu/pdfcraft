@@ -25,7 +25,7 @@ enum PDFIssue: LocalizedError {
         case .invalidName: return "Enter a file name without slashes or control characters."
         case .nameTaken: return "A PDF with this name already exists."
         case .badPassword: return "Enter the correct password to open this PDF."
-        case .unlockFirst: return "Remove the password before editing this PDF."
+        case .unlockFirst: return "Save an unlocked copy before editing this PDF."
         case .ownerRequired: return "Enter the owner password to change this PDF’s security."
         case .documentChanged: return "The PDF changed in Files. Reopen it before making edits."
         case .writeFailed: return "PdfCraft could not save the PDF. Check the available storage and try again."

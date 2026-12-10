@@ -45,7 +45,7 @@ struct PDFToolsSheet: View {
                 } header: {
                     Text("Enhance")
                 } footer: {
-                    if !session.editable { Text("Remove the password to edit or compress this PDF.") }
+                    if !session.editable { Text("Save an unlocked copy to edit or compress this PDF.") }
                 }
                 Section("Export") {
                     Menu {
@@ -84,15 +84,15 @@ struct PDFToolsSheet: View {
                 SecureField(removing ? "Owner Password" : "New Password", text: $password)
                 if !removing { SecureField("Confirm Password", text: $confirmation) }
             } footer: {
-                Text(removing ? "This removes password protection from the file in your library."
+                Text(removing ? "Save the pages as a new PDF without a password. Your protected PDF stays in the library."
                      : "The password is required each time someone opens this PDF.")
             }
-            Button(removing ? "Remove Password" : "Lock PDF") {
+            Button(removing ? "Save Unlocked Copy" : "Lock PDF") {
                 do {
-                    if removing { try session.removePassword(password) } else { try session.lock(password) }
+                    if removing { _ = try session.saveUnlockedCopy(password) } else { try session.lock(password) }
                     password = ""
                     confirmation = ""
-                    notify(removing ? "PDF Unlocked" : "PDF Locked")
+                    notify(removing ? "Unlocked Copy Saved" : "PDF Locked")
                     dismiss()
                 } catch { self.error = error.localizedDescription }
             }
