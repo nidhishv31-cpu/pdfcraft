@@ -2,10 +2,17 @@
 
 The desktop app (`apps/pdfcraft`), built for iOS: the same egui interface, drawn with wgpu on
 Metal, with the native document picker and alerts standing in for desktop file dialogs
-(`vendor/rfd`, PdfCraft patch 1).
+(`vendor/rfd`, PdfCraft patch 1). On Home, **Scan PDF** opens the system document camera.
+Save one or more pages to open the resulting PDF in the editor. Scans appear in
+**Files › On My iPhone/iPad › PdfCraft**.
 
-**Status: experimental.** The whole app type-checks for `aarch64-apple-ios` and
-`aarch64-apple-ios-sim`, but it has not yet been run on a simulator or a device.
+## Unsigned IPA, built by GitHub Actions
+
+Run **Build unsigned iOS IPA** under Actions. A push to `main` also starts the workflow.
+Download the **PdfCraft-unsigned** artifact and extract `PdfCraft-unsigned.ipa` from it.
+The IPA contains the arm64 iPhone/iPad build and its OCR models. Import the IPA into
+SideStore to sign and install with your Apple ID, or import it as a guest app in LiveContainer.
+The build requires no Apple signing credentials, provisioning profile, or app entitlements.
 
 ## Build and run
 
@@ -51,6 +58,5 @@ option. The minimum system is iOS 15.
   iOS opens an app with, so the bundle declares no document types. Use File ▸ Open.
 - **Picked files are copies.** Saving changes the copy in `Documents`, not the original in
   iCloud Drive or another app. Use Save As and pick the original folder to put it back.
-- **Desktop-only features** (printing, signing with Keychain identities, Reveal in Finder, the
-  update check, extra system fonts for the interface) are still in the menus and fail or do
-  nothing on iOS. Build with `CRAFT_FONTS_DIR` for Japanese interface text.
+- Desktop printing, Keychain signing identities, Finder reveal, and desktop update integration
+  are unavailable on iOS. Build with `CRAFT_FONTS_DIR` for Japanese interface text.

@@ -135,6 +135,10 @@ pub use file_handle::FileHandle;
 
 mod file_dialog;
 mod oneshot;
+#[cfg(target_os = "ios")]
+mod scanner;
+#[cfg(target_os = "ios")]
+pub use scanner::{scan_pdf, ScanError};
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use file_dialog::FileDialog;

@@ -40,6 +40,7 @@ mod reopen;
 mod settings;
 mod single_instance;
 mod text_scale;
+#[cfg(not(target_os = "ios"))]
 mod updates;
 #[cfg(test)]
 #[path = "windows_manifest.rs"]
@@ -222,7 +223,7 @@ fn main() -> eframe::Result {
     let files = rejoin_split_paths(files, |p| std::path::Path::new(p).is_file());
     let integrated = cfg!(target_os = "macos");
     // GNOME on Wayland leaves the window frame to the app (src/decorations.rs).
-    let window_controls = if cfg!(any(target_os = "macos", target_os = "windows")) { None } else { decorations::app_drawn() };
+    let window_controls = if cfg!(any(target_os = "macos", target_os = "windows", target_os = "ios")) { None } else { decorations::app_drawn() };
     migrate_legacy_folders();
     // The log file stays in the data folder; opened after the arguments (so `--version` leaves
     // no file behind) and after the PrintCraft migration (which a fresh folder would block).
@@ -241,10 +242,14 @@ fn main() -> eframe::Result {
     // running and exits (#282, #317, #1726). Any option means the caller wants this launch's own
     // window.
     let may_hand_off = !new_window && !files.is_empty() && options.is_empty() && control_file.is_none() && !create_images;
-    let instance = match single_instance::claim(&single_instance::absolute(&files), may_hand_off) {
-        single_instance::Claim::HandedOff => return Ok(()),
-        single_instance::Claim::Primary(server) => Some(server),
-        single_instance::Claim::Alone => None,
+    let instance = if cfg!(target_os = "ios") {
+        None
+    } else {
+        match single_instance::claim(&single_instance::absolute(&files), may_hand_off) {
+            single_instance::Claim::HandedOff => return Ok(()),
+            single_instance::Claim::Primary(server) => Some(server),
+            single_instance::Claim::Alone => None,
+        }
     };
     let choice = renderer_choice(std::env::var("PDFCRAFT_RENDERER").ok().as_deref());
     let launch = Launch { files, options, control_file, create_images, integrated, window_controls };
@@ -410,8 +415,11 @@ fn app_creator<'a>(
         {
             app.motion.source = Some(motion::source());
         }
-        app.update_source = Some(std::sync::Arc::new(updates::latest_release));
-        app.printer_source = Some(pdfcraft_ui_egui::system_printers());
+        #[cfg(not(target_os = "ios"))]
+        {
+            app.update_source = Some(std::sync::Arc::new(updates::latest_release));
+            app.printer_source = Some(pdfcraft_ui_egui::system_printers());
+        }
         app.os_key_store_ids = cfg!(any(target_os = "macos", target_os = "windows"));
         #[cfg(target_os = "macos")]
         {

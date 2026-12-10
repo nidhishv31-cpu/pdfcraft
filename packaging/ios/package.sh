@@ -4,13 +4,14 @@
 #   $CARGO_TARGET_DIR/ios-package/<sdk>/PdfCraft.app   the app bundle
 #   $DIST/pdfcraft-<version>-ios.ipa                    device builds only, for sideloading
 #
-# Usage: packaging/ios/package.sh [--simulator | --device] [--skip-build] [--no-models] [--run]
+# Usage: packaging/ios/package.sh [--simulator | --device [--unsigned]] [--skip-build] [--no-models] [--run]
 #
 #   --simulator   (default) arm64 iOS Simulator build, ad-hoc signed
 #   --device      arm64 device build, signed with IOS_SIGN_IDENTITY and IOS_PROVISIONING_PROFILE
+#   --unsigned    device build for signing elsewhere; writes $DIST/PdfCraft-unsigned.ipa
 #   --skip-build  bundle what cargo built last
 #   --no-models   leave the OCR models out (Recognize Text then says they are missing)
-#   --run         install and launch: on the booted simulator, or on IOS_DEVICE (devicectl)
+#   --run         install and launch a signed build on the simulator or IOS_DEVICE (devicectl)
 #
 # Environment:
 #   IOS_BUNDLE_ID            bundle identifier (default ai.storyteller.pdfcraft); a device build
@@ -18,6 +19,7 @@
 #   IOS_SIGN_IDENTITY        device builds: codesign identity ("Apple Development: ..." or SHA-1)
 #   IOS_PROVISIONING_PROFILE device builds: path to a .mobileprovision for IOS_BUNDLE_ID
 #   IOS_DEVICE               --run on a device: its identifier or name (xcrun devicectl list devices)
+#   PDFCRAFT_SCANNER_LIBRARY optional static scanner library already built by Xcode
 set -euo pipefail
 # shellcheck source=../env.sh
 . "$(dirname "${BASH_SOURCE[0]}")/../env.sh"
@@ -27,17 +29,23 @@ SDK=iphonesimulator
 SKIP_BUILD=0
 MODELS=1
 RUN=0
+UNSIGNED=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --simulator) SDK=iphonesimulator; shift ;;
     --device) SDK=iphoneos; shift ;;
+    --unsigned) UNSIGNED=1; shift ;;
     --skip-build) SKIP_BUILD=1; shift ;;
     --no-models) MODELS=0; shift ;;
     --run) RUN=1; shift ;;
-    -h | --help) sed -n '2,21p' "$0"; exit 0 ;;
+    -h | --help) sed -n '2,/^set -/p' "$0" | sed '$d'; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
+if [ "$UNSIGNED" = 1 ] && { [ "$SDK" != iphoneos ] || [ "$RUN" = 1 ]; }; then
+  echo "error: --unsigned requires --device and cannot be used with --run" >&2
+  exit 2
+fi
 case "$SDK" in
   iphonesimulator) TARGET=aarch64-apple-ios-sim; SUPPORTED_PLATFORM=iPhoneSimulator ;;
   iphoneos) TARGET=aarch64-apple-ios; SUPPORTED_PLATFORM=iPhoneOS ;;
@@ -56,7 +64,7 @@ SHORT_VERSION="${VERSION%%-*}"
 WORK="$CARGO_TARGET_DIR/ios-package/$SDK"
 APP="$WORK/PdfCraft.app"
 
-if [ "$SDK" = iphoneos ]; then
+if [ "$SDK" = iphoneos ] && [ "$UNSIGNED" = 0 ]; then
   : "${IOS_SIGN_IDENTITY:?a device build needs IOS_SIGN_IDENTITY (security find-identity -v -p codesigning)}"
   : "${IOS_PROVISIONING_PROFILE:?a device build needs IOS_PROVISIONING_PROFILE (a .mobileprovision for $BUNDLE_ID)}"
   [ -f "$IOS_PROVISIONING_PROFILE" ] || { echo "error: no such profile: $IOS_PROVISIONING_PROFILE" >&2; exit 1; }
@@ -67,7 +75,27 @@ echo "==> PdfCraft $VERSION for iOS ($SDK, $TARGET), bundle id $BUNDLE_ID"
 # ---- build -------------------------------------------------------------------------------------
 if [ "$SKIP_BUILD" = 0 ]; then
   rustup target add "$TARGET" >/dev/null
-  (cd "$ROOT" && cargo build --release --locked -p pdfcraft --target "$TARGET")
+  SDK_PATH="$(xcrun --sdk "$SDK" --show-sdk-path)"
+  SWIFT_PATH="$(dirname "$(xcrun --sdk "$SDK" --find swiftc)")/../lib/swift/$SDK"
+  SCANNER="${PDFCRAFT_SCANNER_LIBRARY:-$CARGO_TARGET_DIR/ios-scanner/$SDK/libPdfCraftScanner.a}"
+  if [ -z "${PDFCRAFT_SCANNER_LIBRARY:-}" ]; then
+    mkdir -p "$(dirname "$SCANNER")"
+    SWIFT_TARGET="arm64-apple-ios$MIN_IOS"
+    if [ "$SDK" = iphonesimulator ]; then SWIFT_TARGET="$SWIFT_TARGET-simulator"; fi
+    xcrun --sdk "$SDK" swiftc -O -sdk "$SDK_PATH" -target "$SWIFT_TARGET" \
+      -emit-library -static -module-name PdfCraftScanner "$HERE/DocumentScanner.swift" -o "$SCANNER"
+  fi
+  [ -f "$SCANNER" ] || { echo "error: no Swift scanner library at $SCANNER" >&2; exit 1; }
+  (
+    cd "$ROOT"
+    # This only applies to target crates. Host build scripts and the model downloader do not link Swift.
+    flags=(-L "native=$(dirname "$SCANNER")" -L "native=$SWIFT_PATH" -L "native=$SDK_PATH/usr/lib/swift"
+      -C "link-arg=-Wl,-rpath,/usr/lib/swift")
+    if [ "$UNSIGNED" = 1 ]; then flags+=(-C "link-arg=-Wl,-no_adhoc_codesign"); fi
+    printf -v CARGO_ENCODED_RUSTFLAGS '%s\x1f' "${flags[@]}"
+    export CARGO_ENCODED_RUSTFLAGS="${CARGO_ENCODED_RUSTFLAGS%$'\x1f'}"
+    cargo build --release --locked -p pdfcraft --target "$TARGET"
+  )
 fi
 BIN="$CARGO_TARGET_DIR/$TARGET/release/pdfcraft"
 [ -x "$BIN" ] || { echo "error: no $BIN; build without --skip-build" >&2; exit 1; }
@@ -115,7 +143,12 @@ else
 fi
 
 # ---- signing -----------------------------------------------------------------------------------
-if [ "$SDK" = iphoneos ]; then
+if [ "$UNSIGNED" = 1 ]; then
+  # --skip-build may have supplied a previously signed executable.
+  if codesign -d "$APP/PdfCraft" >/dev/null 2>&1; then
+    codesign --remove-signature "$APP/PdfCraft"
+  fi
+elif [ "$SDK" = iphoneos ]; then
   cp "$IOS_PROVISIONING_PROFILE" "$APP/embedded.mobileprovision"
   security cms -D -i "$IOS_PROVISIONING_PROFILE" >"$WORK/profile.plist"
   plutil -extract Entitlements xml1 -o "$WORK/entitlements.plist" "$WORK/profile.plist"
@@ -131,10 +164,11 @@ if [ "$SDK" = iphoneos ]; then
 else
   codesign --force --sign - --timestamp=none "$APP"
 fi
-codesign --verify --strict --verbose=2 "$APP"
+if [ "$UNSIGNED" = 0 ]; then codesign --verify --strict --verbose=2 "$APP"; fi
 
 if [ "$SDK" = iphoneos ]; then
   IPA="$DIST/pdfcraft-$VERSION-ios.ipa"
+  if [ "$UNSIGNED" = 1 ]; then IPA="$DIST/PdfCraft-unsigned.ipa"; fi
   rm -rf "$WORK/Payload" "$IPA"
   mkdir -p "$WORK/Payload"
   ditto "$APP" "$WORK/Payload/PdfCraft.app"

@@ -1,0 +1,30 @@
+name: PdfCraft
+options:
+  deploymentTarget:
+    iOS: "15.0"
+targets:
+  PdfCraftScanner:
+    type: library.static
+    platform: iOS
+    sources:
+      - DocumentScanner.swift
+    settings:
+      base:
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
+    postBuildScripts:
+      - name: Build and package PdfCraft
+        basedOnDependencyAnalysis: false
+        script: |
+          set -euo pipefail
+          export PATH="$HOME/.cargo/bin:$PATH"
+          export PDFCRAFT_SCANNER_LIBRARY="$TARGET_BUILD_DIR/$FULL_PRODUCT_NAME"
+          # Cargo also builds host tools and proc macros. Let it select their macOS SDK.
+          unset SDKROOT
+          "$SRCROOT/package.sh" --device --unsigned
+schemes:
+  PdfCraft:
+    build:
+      targets:
+        PdfCraftScanner: all

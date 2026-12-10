@@ -52,6 +52,9 @@ pub(crate) enum Ask {
     Folder(rfd::AsyncFileDialog),
     /// Choose where to save a file.
     Save(rfd::AsyncFileDialog),
+    /// Capture pages with the iOS document camera.
+    #[cfg(target_os = "ios")]
+    Scan,
 }
 
 /// What to do with the chosen paths, on a later frame.
@@ -60,8 +63,8 @@ type Then = Box<dyn FnOnce(&mut PdfCraftApp, Vec<PathBuf>) + Send>;
 /// A finished pick, waiting for the next frame.
 struct Picked {
     target: Option<PickTarget>,
-    /// The chosen paths; empty when the picker was cancelled.
-    paths: Vec<PathBuf>,
+    /// The chosen paths, or an error. Cancellation returns an empty list.
+    paths: Result<Vec<PathBuf>, &'static str>,
     then: Then,
 }
 
@@ -116,7 +119,7 @@ impl Pickers {
     /// created, on the main thread). Returns false when the worker couldn't start.
     fn spawn<F>(&self, target: Option<PickTarget>, ctx: Option<egui::Context>, pick: F, then: Then) -> bool
     where
-        F: Future<Output = Vec<PathBuf>> + Send + 'static,
+        F: Future<Output = Result<Vec<PathBuf>, &'static str>> + Send + 'static,
     {
         self.spawn_worker(target, ctx, pick, then).is_some()
     }
@@ -124,7 +127,7 @@ impl Pickers {
     /// [`Self::spawn`], returning the worker so tests can wait for it instead of polling.
     fn spawn_worker<F>(&self, target: Option<PickTarget>, ctx: Option<egui::Context>, pick: F, then: Then) -> Option<std::thread::JoinHandle<()>>
     where
-        F: Future<Output = Vec<PathBuf>> + Send + 'static,
+        F: Future<Output = Result<Vec<PathBuf>, &'static str>> + Send + 'static,
     {
         let showing = Showing { flag: Some(self.showing.clone()), ctx: ctx.clone() };
         let done = self.done.clone();
@@ -144,7 +147,7 @@ impl Pickers {
     /// Queue a pick that is already known (tests and automation). Like a real pick, it keeps
     /// the flag until the frame uses it.
     fn deliver(&self, target: Option<PickTarget>, paths: Vec<PathBuf>, then: Then) {
-        self.done.lock().unwrap_or_else(PoisonError::into_inner).push(Picked { target, paths, then });
+        self.done.lock().unwrap_or_else(PoisonError::into_inner).push(Picked { target, paths: Ok(paths), then });
     }
 
     fn take(&self) -> Vec<Picked> {
@@ -193,31 +196,52 @@ impl PdfCraftApp {
         // On macOS creating the future shows the panel; it must happen here, on the main thread.
         let ctx = self.ctx.clone();
         let one = |h: Option<rfd::FileHandle>| h.map(|h| h.path().to_path_buf()).into_iter().collect::<Vec<_>>();
+        #[cfg(target_os = "ios")]
+        let scan = matches!(&ask, Ask::Scan);
         let started = match ask {
             Ask::File(d) => {
                 let pick = d.pick_file();
-                self.pickers.spawn(target, ctx, async move { one(pick.await) }, then)
+                self.pickers.spawn(target, ctx, async move { Ok(one(pick.await)) }, then)
             }
             Ask::Folder(d) => {
                 let pick = d.pick_folder();
-                self.pickers.spawn(target, ctx, async move { one(pick.await) }, then)
+                self.pickers.spawn(target, ctx, async move { Ok(one(pick.await)) }, then)
             }
             Ask::Save(d) => {
                 let pick = d.save_file();
-                self.pickers.spawn(target, ctx, async move { one(pick.await) }, then)
+                self.pickers.spawn(target, ctx, async move { Ok(one(pick.await)) }, then)
             }
             Ask::Files(d) => {
                 let pick = d.pick_files();
                 self.pickers.spawn(
                     target,
                     ctx,
-                    async move { pick.await.unwrap_or_default().into_iter().map(|h| h.path().to_path_buf()).collect() },
+                    async move { Ok(pick.await.unwrap_or_default().into_iter().map(|h| h.path().to_path_buf()).collect()) },
                     then,
                 )
             }
+            #[cfg(target_os = "ios")]
+            Ask::Scan => self.pickers.spawn(
+                target,
+                ctx,
+                async {
+                    rfd::scan_pdf().await.map(|path| path.into_iter().collect()).map_err(|error| match error {
+                        rfd::ScanError::Unavailable => "The document camera is unavailable on this device.",
+                        rfd::ScanError::PermissionDenied => "Allow PdfCraft to use the camera in Settings, then try again.",
+                        rfd::ScanError::WriteFailed => "Couldn't save the scan in Files. Check free space and try again.",
+                        rfd::ScanError::Failed => "Couldn't scan the document. Please try again.",
+                    })
+                },
+                then,
+            ),
         };
         if !started {
             self.pickers.showing.store(false, Ordering::SeqCst);
+            #[cfg(target_os = "ios")]
+            if scan {
+                self.notify_tr("Couldn't open the document camera. Please try again.");
+                return false;
+            }
             self.notify_tr("Couldn't show the file picker. Please try again.");
         }
         started
@@ -244,6 +268,13 @@ impl PdfCraftApp {
             {
                 ctx.request_repaint();
             }
+            let paths = match paths {
+                Ok(paths) => paths,
+                Err(message) => {
+                    self.notify_tr(message);
+                    continue;
+                }
+            };
             if paths.is_empty() {
                 continue;
             }
@@ -273,7 +304,7 @@ mod tests {
         let mut app = PdfCraftApp::new();
         app.pickers.showing.store(true, Ordering::SeqCst);
         let got = Arc::new(Mutex::new(Vec::new()));
-        let worker = app.pickers.spawn_worker(None, None, async { vec![PathBuf::from("a.pdf")] }, record(&got)).expect("worker starts");
+        let worker = app.pickers.spawn_worker(None, None, async { Ok(vec![PathBuf::from("a.pdf")]) }, record(&got)).expect("worker starts");
         // Wait for the worker itself: polling with a deadline was flaky on loaded CI runners.
         assert!(worker.join().is_ok());
         assert!(app.pickers.showing.load(Ordering::SeqCst), "the queued pick still owns the flag");
@@ -301,7 +332,7 @@ mod tests {
             panic!("picker failed")
         }
         let got = Arc::new(Mutex::new(Vec::new()));
-        let worker = pickers.spawn_worker(None, Some(ctx.clone()), async { fail() }, record(&got)).expect("worker starts");
+        let worker = pickers.spawn_worker(None, Some(ctx.clone()), async { Ok(fail()) }, record(&got)).expect("worker starts");
         // join returns once the panic has unwound and the drop guard has run.
         assert!(worker.join().is_err());
         assert!(!pickers.showing.load(Ordering::SeqCst));

@@ -70,6 +70,8 @@
   <true/>
   <key>LSSupportsOpeningDocumentsInPlace</key>
   <true/>
+  <key>NSCameraUsageDescription</key>
+  <string>Scan paper documents and save them as PDFs in PdfCraft.</string>
   <key>CFBundleIcons</key>
   <dict>
     <key>CFBundlePrimaryIcon</key>

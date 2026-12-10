@@ -28,6 +28,16 @@ pub fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
                     .color(t.text_muted)
                     .font(theme::regular(14.0)),
             );
+            #[cfg(target_os = "ios")]
+            {
+                ui.add_space(10.0);
+                let scan = egui::Button::new(tl!("Scan PDF")).min_size(vec2(112.0, 44.0));
+                if ui.add_enabled(!app.pickers.pending(), scan).clicked() {
+                    app.ask_one(crate::pickers::Ask::Scan, None, |app, path| {
+                        app.open_path(&path.to_string_lossy());
+                    });
+                }
+            }
             ui.add_space(14.0);
             egui::Frame::NONE
                 .fill(t.card)

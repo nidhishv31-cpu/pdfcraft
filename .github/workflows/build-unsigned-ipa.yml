@@ -1,0 +1,64 @@
+name: Build unsigned iOS IPA
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: unsigned-ipa-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Generate Xcode project
+        working-directory: packaging/ios
+        run: xcodegen generate
+      - name: Build unsigned IPA for iPhone and iPad
+        run: |
+          xcodebuild build \
+            -project packaging/ios/PdfCraft.xcodeproj \
+            -scheme PdfCraft -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/pdfcraft-xcode" \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            AD_HOC_CODE_SIGNING_ALLOWED=YES
+      - name: Verify IPA contents
+        run: |
+          set -euo pipefail
+          ipa=dist/release/PdfCraft-unsigned.ipa
+          bundle="$RUNNER_TEMP/ipa-check/Payload/PdfCraft.app"
+          ditto -x -k "$ipa" "$RUNNER_TEMP/ipa-check"
+          test -x "$bundle/PdfCraft"
+          xcrun lipo -verify_arch arm64 "$bundle/PdfCraft"
+          xcrun vtool -show-build "$bundle/PdfCraft" | grep -E '^[[:space:]]*platform IOS$'
+          test -s "$bundle/models/ATTRIBUTION.txt"
+          test ! -e "$bundle/embedded.mobileprovision"
+          test ! -e "$bundle/_CodeSignature"
+          if codesign -d "$bundle/PdfCraft" >/dev/null 2>&1; then
+            echo 'Expected an unsigned executable' >&2
+            exit 1
+          fi
+          plutil -lint "$bundle/Info.plist"
+          test "$(plutil -extract UIFileSharingEnabled raw "$bundle/Info.plist")" = true
+          test "$(plutil -extract LSSupportsOpeningDocumentsInPlace raw "$bundle/Info.plist")" = true
+          test -n "$(plutil -extract NSCameraUsageDescription raw "$bundle/Info.plist")"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PdfCraft-unsigned
+          path: dist/release/PdfCraft-unsigned.ipa
+          if-no-files-found: error
