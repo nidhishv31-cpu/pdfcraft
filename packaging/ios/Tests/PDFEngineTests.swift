@@ -100,19 +100,22 @@ final class PDFEngineTests: XCTestCase {
         XCTAssertTrue(page.annotations.isEmpty)
         let rendered = try PDFEngine.pageImage(page)
         let pixels = try XCTUnwrap(rendered.cgImage)
-        let context = try XCTUnwrap(CGContext(data: nil, width: 1, height: 2, bitsPerComponent: 8,
-                                              bytesPerRow: 1, space: CGColorSpaceCreateDeviceGray(),
-                                              bitmapInfo: CGImageAlphaInfo.none.rawValue))
-        context.interpolationQuality = .high
-        context.draw(pixels, in: CGRect(x: 0, y: 0, width: 1, height: 2))
-        let levels = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self)
-        XCTAssertLessThan(levels[0], 20)
-        XCTAssertGreaterThan(levels[1], 230)
+        func grayLevel(atY y: Int) throws -> UInt8 {
+            let point = CGRect(x: pixels.width / 2, y: y, width: 1, height: 1)
+            let sample = try XCTUnwrap(pixels.cropping(to: point))
+            let context = try XCTUnwrap(CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8,
+                                                  bytesPerRow: 16, space: CGColorSpaceCreateDeviceGray(),
+                                                  bitmapInfo: CGImageAlphaInfo.none.rawValue))
+            context.draw(sample, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+            return try XCTUnwrap(context.data).load(as: UInt8.self)
+        }
+        XCTAssertLessThan(try grayLevel(atY: pixels.height / 4), 20)
+        XCTAssertGreaterThan(try grayLevel(atY: pixels.height * 3 / 4), 230)
         XCTAssertTrue(original.page(at: 0)?.string?.contains("First") == true)
     }
 
     @MainActor
-    func testReaderAndToolsFitCompactAndRegularDisplays() throws {
+    func testReaderAndToolsLayOutAtPhoneAndTabletSizes() throws {
         let (source, folder) = try sample()
         defer { try? FileManager.default.removeItem(at: folder) }
         let session = try PDFSession(url: source)
@@ -124,11 +127,11 @@ final class PDFEngineTests: XCTestCase {
                 AnyView(OCRSheet(session: session, page: 0))
             ]
             for screen in screens {
-                let controller = UIHostingController(rootView: screen)
-                controller.view.frame = CGRect(origin: .zero, size: size)
-                controller.view.layoutIfNeeded()
-                XCTAssertFalse(controller.view.subviews.isEmpty)
-                XCTAssertTrue(controller.view.bounds.width.isFinite)
+                let sizeClass: UserInterfaceSizeClass = size.width < 600 ? .compact : .regular
+                let controller = UIHostingController(rootView: screen.environment(\.horizontalSizeClass, sizeClass))
+                let measured = controller.sizeThatFits(in: size)
+                XCTAssertTrue(measured.width.isFinite && measured.width > 0)
+                XCTAssertTrue(measured.height.isFinite && measured.height > 0)
             }
         }
     }
