@@ -137,8 +137,10 @@ struct DockAction: View {
                 Text(title).font(.caption2.weight(.semibold))
             }
             .foregroundStyle(active ? AppTheme.accent : Color.primary)
-            .padding(.horizontal, AppTheme.Space.sm)
-            .frame(minWidth: 60, minHeight: 46)
+            .lineLimit(1)
+            .minimumScaleFactor(0.75)
+            .padding(.horizontal, AppTheme.Space.xs)
+            .frame(minWidth: 52, minHeight: 48)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

@@ -1,5 +1,6 @@
 import PDFKit
 import UIKit
+import SwiftUI
 import XCTest
 @testable import PdfCraft
 
@@ -61,6 +62,75 @@ final class PDFEngineTests: XCTestCase {
         XCTAssertEqual(reopened.page(at: 1)?.string?.trimmingCharacters(in: .whitespacesAndNewlines), "First")
         XCTAssertEqual(original.page(at: 0)?.string?.trimmingCharacters(in: .whitespacesAndNewlines), "First")
         XCTAssertThrowsError(try PDFEngine.extract(original, indices: [2]))
+    }
+
+    @MainActor
+    func testRepeatedImportsReuseBytesAndExplicitDuplicatesSurvive() throws {
+        let (source, folder) = try sample()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let first = try PDFLibrary.importFile(source)
+        defer { if first.created { try? PDFLibrary.delete(first.url) } }
+        let renamed = folder.appendingPathComponent("Renamed.pdf")
+        try FileManager.default.copyItem(at: source, to: renamed)
+        let second = try PDFLibrary.importFile(renamed)
+        XCTAssertFalse(second.created)
+        XCTAssertEqual(first.url.standardizedFileURL.path, second.url.standardizedFileURL.path)
+        let copy = try PDFLibrary.duplicate(first.url)
+        defer { try? PDFLibrary.delete(copy) }
+        XCTAssertNotEqual(first.url, copy)
+        let changed = try PDFEngine.extract(PDFEngine.open(source), indices: [0])
+        try PDFEngine.serialized(changed).write(to: source, options: .atomic)
+        let different = try PDFLibrary.importFile(source)
+        defer { if different.created { try? PDFLibrary.delete(different.url) } }
+        XCTAssertNotEqual(first.url, different.url)
+        XCTAssertEqual(try PDFEngine.open(different.url).pageCount, 1)
+    }
+
+    @MainActor
+    func testFlatteningBurnsMaskIntoPixelsAndRemovesSourceText() throws {
+        let (source, folder) = try sample()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let original = try PDFEngine.open(source)
+        let mask = CGRect(x: 0, y: 0, width: 1, height: 0.5)
+        let data = try PDFEngine.flattened(original, masks: [0: [mask]])
+        let output = try XCTUnwrap(PDFDocument(data: data))
+        XCTAssertEqual(output.pageCount, 2)
+        let page = try XCTUnwrap(output.page(at: 0))
+        XCTAssertFalse(page.string?.contains("First") == true)
+        XCTAssertTrue(page.annotations.isEmpty)
+        let rendered = try PDFEngine.pageImage(page)
+        let pixels = try XCTUnwrap(rendered.cgImage)
+        let context = try XCTUnwrap(CGContext(data: nil, width: 1, height: 2, bitsPerComponent: 8,
+                                              bytesPerRow: 1, space: CGColorSpaceCreateDeviceGray(),
+                                              bitmapInfo: CGImageAlphaInfo.none.rawValue))
+        context.interpolationQuality = .high
+        context.draw(pixels, in: CGRect(x: 0, y: 0, width: 1, height: 2))
+        let levels = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self)
+        XCTAssertLessThan(levels[0], 20)
+        XCTAssertGreaterThan(levels[1], 230)
+        XCTAssertTrue(original.page(at: 0)?.string?.contains("First") == true)
+    }
+
+    @MainActor
+    func testReaderAndToolsFitCompactAndRegularDisplays() throws {
+        let (source, folder) = try sample()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let session = try PDFSession(url: source)
+        for size in [CGSize(width: 320, height: 568), CGSize(width: 1024, height: 768)] {
+            let screens = [
+                AnyView(NavigationStack { PDFWorkspaceView(session: session, initialTool: nil) }),
+                AnyView(PageOrganizerView(session: session, current: 0, jump: { _ in }, notify: { _ in })),
+                AnyView(PDFToolsSheet(session: session, page: 0, notify: { _ in })),
+                AnyView(OCRSheet(session: session, page: 0))
+            ]
+            for screen in screens {
+                let controller = UIHostingController(rootView: screen)
+                controller.view.frame = CGRect(origin: .zero, size: size)
+                controller.view.layoutIfNeeded()
+                XCTAssertFalse(controller.view.subviews.isEmpty)
+                XCTAssertTrue(controller.view.bounds.width.isFinite)
+            }
+        }
     }
 
     @MainActor

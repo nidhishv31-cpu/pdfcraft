@@ -105,7 +105,7 @@ struct PDFWorkspaceView: View {
         .overlay(alignment: .top) {
             if search && showControls && unlocked { searchBar.padding(AppTheme.Space.md) }
         }
-        .overlay(alignment: .bottom) {
+        .safeAreaInset(edge: .bottom, spacing: 0) {
             if unlocked {
                 FloatingControls {
                     if showControls {
@@ -123,11 +123,12 @@ struct PDFWorkspaceView: View {
                         .padding(.bottom, AppTheme.Space.xxl)
                     }
                 }
-                .padding(.horizontal, AppTheme.Space.md)
+                .padding(.horizontal, AppTheme.Space.sm)
             }
         }
         .onAppear { openInitialTool() }
         .onChange(of: session.revision) { _ in
+            if search { toggleSearch() }
             if session.document.isLocked {
                 search = false
                 markup = false
@@ -250,8 +251,12 @@ struct PDFWorkspaceView: View {
                     .disabled(!pencil.hasInk)
             } else {
                 Button { startDrawing() } label: { Label("Draw", systemImage: "pencil.tip") }
-                Button(action: highlightText) { Label("Highlight", systemImage: "highlighter") }
-                    .disabled(!reader.hasSelection || search)
+                Menu {
+                    Button("Highlight") { markText(.highlight) }
+                    Button("Underline") { markText(.underline) }
+                    Button("Strike Through") { markText(.strikeOut) }
+                } label: { Label("Mark Text", systemImage: "highlighter") }
+                .disabled(!reader.hasSelection || search)
             }
         }
         .font(.subheadline.weight(.semibold))
@@ -340,7 +345,7 @@ struct PDFWorkspaceView: View {
         } catch { self.error = error.localizedDescription }
     }
 
-    private func highlightText() {
+    private func markText(_ style: PDFAnnotationSubtype) {
         guard let selection = reader.view?.currentSelection else { return }
         let marks = selection.selectionsByLine().flatMap { line in
             line.pages.map { (session.document.index(for: $0), line.bounds(for: $0)) }
@@ -349,12 +354,12 @@ struct PDFWorkspaceView: View {
             try session.edit { pdf in
                 for (index, bounds) in marks {
                     guard index < pdf.pageCount, let page = pdf.page(at: index) else { throw PDFIssue.missingPage }
-                    let mark = PDFAnnotation(bounds: bounds, forType: .highlight, withProperties: nil)
-                    mark.color = .systemYellow.withAlphaComponent(0.45)
+                    let mark = PDFAnnotation(bounds: bounds, forType: style, withProperties: nil)
+                    mark.color = style == .highlight ? .systemYellow.withAlphaComponent(0.45) : .systemRed
                     page.addAnnotation(mark)
                 }
             }
-            notify("Highlight saved")
+            notify("Markup saved")
         } catch { self.error = error.localizedDescription }
     }
 

@@ -7,6 +7,7 @@ struct PDFToolsSheet: View {
     let page: Int
     let notify: (String) -> Void
     @Environment(\.dismiss) private var dismiss
+    @State private var detent: PresentationDetent = .large
     @State private var password = ""
     @State private var confirmation = ""
     @State private var watermark = ""
@@ -27,6 +28,23 @@ struct PDFToolsSheet: View {
     var body: some View {
         NavigationStack {
             Form {
+                Section("Edit") {
+                    NavigationLink {
+                        RedactionView(session: session, busy: $busy, notify: { message in
+                            notify(message)
+                            dismiss()
+                        }, page: page)
+                    } label: { ToolLabel(title: "Redact", icon: "rectangle.fill", tint: .primary) }
+                        .disabled(!session.editable || busy)
+                    Button {
+                        do {
+                            try session.saveForm()
+                            notify("Form Saved")
+                            dismiss()
+                        } catch { self.error = error.localizedDescription }
+                    } label: { ToolLabel(title: "Save Form Changes", icon: "checkmark.square", tint: .green) }
+                        .disabled(!session.editable || busy)
+                }
                 Section("Security") {
                     NavigationLink {
                         securityForm(removing: false)
@@ -55,7 +73,10 @@ struct PDFToolsSheet: View {
                         ToolLabel(title: "Export Pages as Images", icon: "photo.on.rectangle", tint: .teal)
                     }
                     .disabled(!session.document.allowsCopying || busy)
-                    ShareLink(item: session.url) { ToolLabel(title: "Share PDF", icon: "square.and.arrow.up", tint: .blue) }
+                    Button(action: flatten) {
+                        ToolLabel(title: "Save Flattened Copy", icon: "square.stack.3d.down.right", tint: .indigo)
+                    }
+                    .disabled(!session.editable || busy)
                 }
             }
             .formStyle(.grouped)
@@ -64,13 +85,14 @@ struct PDFToolsSheet: View {
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.disabled(busy) } }
             .overlay {
                 if busy {
-                    ProgressView("Preparing Images…")
+                    ProgressView("Preparing Export…")
                         .padding(AppTheme.Space.lg)
                         .background(AppTheme.card, in: RoundedRectangle(cornerRadius: AppTheme.Radius.card))
                 }
             }
             .toast($toast)
         }
+        .presentationDetents([.medium, .large], selection: $detent)
         .interactiveDismissDisabled(busy)
         .sheet(item: $export) { items in ExportSheet(items: items) }
         .alert("PDF Tools", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
@@ -215,6 +237,25 @@ struct PDFToolsSheet: View {
                     return CompressionStats(before: original, after: data.count, saved: smaller)
                 }.value
                 if statistics?.saved == true { toast = ToastMessage(title: "Saved to Library") }
+            } catch { self.error = error.localizedDescription }
+        }
+    }
+
+    private func flatten() {
+        busy = true
+        let url = session.url
+        Task {
+            defer { busy = false }
+            do {
+                try session.checkVersion()
+                let snapshot = try PDFEngine.serialized(session.document)
+                let data = try await Task.detached(priority: .userInitiated) {
+                    guard let pdf = PDFDocument(data: snapshot) else { throw PDFIssue.unreadable }
+                    return try PDFEngine.flattened(pdf, masks: [:])
+                }.value
+                _ = try PDFLibrary.add(data, name: url.deletingPathExtension().lastPathComponent + " flattened")
+                notify("Flattened Copy Saved")
+                dismiss()
             } catch { self.error = error.localizedDescription }
         }
     }

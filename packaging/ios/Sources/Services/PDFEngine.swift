@@ -199,7 +199,7 @@ final class PDFSession: ObservableObject {
     func edit(_ change: (PDFDocument) throws -> Void) throws {
         guard editable else { throw PDFIssue.unlockFirst }
         try checkVersion()
-        let candidate = try PDFEngine.open(url)
+        guard let candidate = PDFDocument(data: try PDFEngine.serialized(document)) else { throw PDFIssue.writeFailed }
         try change(candidate)
         try replace(with: PDFEngine.serialized(candidate))
     }
@@ -208,8 +208,7 @@ final class PDFSession: ObservableObject {
         guard editable else { throw PDFIssue.unlockFirst }
         guard !password.isEmpty else { throw PDFIssue.badPassword }
         try checkVersion()
-        let candidate = try PDFEngine.open(url)
-        let data = try PDFEngine.serialized(candidate, options: [.ownerPasswordOption: password, .userPasswordOption: password])
+        let data = try PDFEngine.serialized(document, options: [.ownerPasswordOption: password, .userPasswordOption: password])
         guard let secured = PDFDocument(data: data), secured.isEncrypted, secured.isLocked else { throw PDFIssue.writeFailed }
         try replace(with: data)
     }
@@ -228,7 +227,13 @@ final class PDFSession: ObservableObject {
         return try PDFLibrary.add(data, name: url.deletingPathExtension().lastPathComponent + " unlocked")
     }
 
-    private func checkVersion() throws {
+    func saveForm() throws {
+        guard editable else { throw PDFIssue.unlockFirst }
+        try checkVersion()
+        try replace(with: PDFEngine.serialized(document))
+    }
+
+    func checkVersion() throws {
         guard try FileVersion(url) == version else { throw PDFIssue.documentChanged }
     }
 

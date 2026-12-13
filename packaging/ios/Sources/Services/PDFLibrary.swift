@@ -61,13 +61,20 @@ enum PDFLibrary {
             }
     }
 
-    static func importFile(_ source: URL) throws -> URL {
+    struct ImportResult {
+        let url: URL
+        let created: Bool
+    }
+
+    private static let importLock = NSLock()
+
+    static func importFile(_ source: URL) throws -> ImportResult {
         let folder = try documents()
         let access = source.startAccessingSecurityScopedResource()
         defer { if access { source.stopAccessingSecurityScopedResource() } }
         if source.deletingLastPathComponent().standardizedFileURL == folder.standardizedFileURL {
             _ = try PDFEngine.open(source)
-            return source
+            return ImportResult(url: source, created: false)
         }
 
         let staged = folder.appendingPathComponent(".import-\(UUID().uuidString).pdf")
@@ -80,7 +87,21 @@ enum PDFLibrary {
         if let coordinationError { throw coordinationError }
         try result.get()
         _ = try PDFEngine.open(staged)
-        return try placeNewFile(staged, in: folder, name: source.deletingPathExtension().lastPathComponent)
+        importLock.lock()
+        defer { importLock.unlock() }
+        let keys: Set<URLResourceKey> = [.fileSizeKey, .isRegularFileKey, .isSymbolicLinkKey]
+        let size = try staged.resourceValues(forKeys: keys).fileSize
+        let entries = try files.contentsOfDirectory(at: folder, includingPropertiesForKeys: Array(keys),
+                                                   options: .skipsHiddenFiles)
+        for entry in entries where entry.pathExtension.lowercased() == "pdf" {
+            guard let info = try? entry.resourceValues(forKeys: keys),
+                  info.isRegularFile == true, info.isSymbolicLink != true, info.fileSize == size else { continue }
+            if files.contentsEqual(atPath: entry.path, andPath: staged.path) {
+                return ImportResult(url: entry, created: false)
+            }
+        }
+        let url = try placeNewFile(staged, in: folder, name: source.deletingPathExtension().lastPathComponent)
+        return ImportResult(url: url, created: true)
     }
 
     static func rename(_ source: URL, to input: String) throws {

@@ -28,6 +28,8 @@ struct LibraryView: View {
         var tool: WorkspaceTool?
     }
 
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage("library.layout") private var layout = Layout.grid
     @AppStorage("library.sort") private var sort = Sort.newest
@@ -56,10 +58,13 @@ struct LibraryView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(AppTheme.canvas.ignoresSafeArea())
                 .navigationTitle("PdfCraft")
+                .disabled(busy)
                 .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search PDFs")
                 .toolbar { ToolbarItem(placement: .navigationBarTrailing) { options } }
                 .safeAreaInset(edge: .bottom, spacing: 0) {
-                    if !files.isEmpty && !busy {
+                    if busy {
+                        ProgressView("Saving to Library…").padding().background(AppTheme.card, in: Capsule())
+                    } else if !files.isEmpty {
                         dock
                             .frame(maxWidth: .infinity, alignment: .trailing)
                             .padding(.horizontal, AppTheme.Space.lg)
@@ -132,9 +137,17 @@ struct LibraryView: View {
         }
     }
 
+    private var columns: [GridItem] {
+        if typeSize.isAccessibilitySize { return [GridItem(.flexible())] }
+        if sizeClass == .compact {
+            return Array(repeating: GridItem(.flexible(), spacing: AppTheme.Space.md, alignment: .top), count: 2)
+        }
+        return [GridItem(.adaptive(minimum: 180), spacing: AppTheme.Space.lg, alignment: .top)]
+    }
+
     @ViewBuilder private var content: some View {
-        if !loaded || (busy && files.isEmpty) {
-            ProgressView(busy ? "Saving to Library…" : "Loading PDFs…")
+        if !loaded {
+            ProgressView("Loading PDFs…")
         } else if files.isEmpty {
             if #available(iOS 17.0, *) {
                 ContentUnavailableView {
@@ -162,7 +175,7 @@ struct LibraryView: View {
             }
         } else if layout == .grid {
             ScrollView {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 130), spacing: AppTheme.Space.md, alignment: .top)],
+                LazyVGrid(columns: columns,
                           alignment: .leading, spacing: AppTheme.Space.md) {
                     ForEach(visibleFiles) { file in
                         fileButton(file, grid: true)
@@ -327,8 +340,14 @@ struct LibraryView: View {
             busy = false
             reload = UUID()
             let imported = results.compactMap { try? $0.get() }
-            if !imported.isEmpty { toast = ToastMessage(title: "Saved to Library") }
-            if openFirst, let first = imported.first { path = [Route(url: first)] }
+            let existing = imported.filter { !$0.created }.count
+            if existing > 0 {
+                let added = imported.count - existing
+                toast = ToastMessage(title: added == 0 ? "Already in Library" : "\(added) saved, \(existing) already in Library")
+            } else if !imported.isEmpty {
+                toast = ToastMessage(title: "Saved to Library")
+            }
+            if openFirst, let first = imported.first { path = [Route(url: first.url)] }
             for result in results {
                 if case .failure(let failure) = result {
                     error = failure.localizedDescription
@@ -366,7 +385,7 @@ private struct LibraryDocument: View {
         Group {
             if grid {
                 VStack(alignment: .leading, spacing: AppTheme.Space.md) {
-                    paper.frame(height: 144)
+                    paper.frame(height: 170)
                         .overlay(alignment: .topTrailing) {
                             if file.locked {
                                 Image(systemName: "lock.fill").font(.caption2.weight(.semibold))
@@ -415,7 +434,7 @@ private struct LibraryDocument: View {
 
     private var details: some View {
         VStack(alignment: .leading, spacing: AppTheme.Space.xs) {
-            Text(file.name).font(AppTheme.title).lineLimit(2)
+            Text(file.name).font(.subheadline.weight(.semibold)).lineLimit(2)
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: AppTheme.Space.sm) { pageLabel; Text(file.sizeLabel) }
                 VStack(alignment: .leading, spacing: 2) { pageLabel; Text(file.sizeLabel) }

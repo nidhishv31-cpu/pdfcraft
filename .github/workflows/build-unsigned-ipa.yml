@@ -58,6 +58,18 @@ jobs:
           info="$bundle/Info.plist"
           test -x "$bundle/PdfCraft"
           test -s "$bundle/Assets.car"
+          python3 - "$ipa" <<'PY'
+          import sys
+          import zipfile
+
+          with zipfile.ZipFile(sys.argv[1]) as package:
+              paths = package.namelist()
+              if len(paths) != len(set(paths)):
+                  sys.exit("Duplicate archive paths")
+              apps = {p.split("/")[1] for p in paths if p.startswith("Payload/") and ".app/" in p}
+              if apps != {"PdfCraft.app"}:
+                  sys.exit("Expected a single PdfCraft app")
+          PY
           xcrun lipo "$bundle/PdfCraft" -verify_arch arm64
           xcrun vtool -show-build "$bundle/PdfCraft" | grep -E '^[[:space:]]*platform IOS$'
           test ! -e "$bundle/embedded.mobileprovision"
@@ -68,8 +80,8 @@ jobs:
           fi
           plutil -lint "$info"
           test "$(plutil -extract CFBundleIdentifier raw "$info")" = ai.storyteller.pdfcraft
-          test "$(plutil -extract CFBundleShortVersionString raw "$info")" = 2.0.0
-          test "$(plutil -extract CFBundleVersion raw "$info")" = 2
+          test "$(plutil -extract CFBundleShortVersionString raw "$info")" = 2.1.0
+          test "$(plutil -extract CFBundleVersion raw "$info")" = 3
           test "$(plutil -extract UIFileSharingEnabled raw "$info")" = true
           test "$(plutil -extract LSSupportsOpeningDocumentsInPlace raw "$info")" = true
           test -n "$(plutil -extract NSCameraUsageDescription raw "$info")"
